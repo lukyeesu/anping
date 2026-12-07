@@ -1789,21 +1789,36 @@ export default function App() {
 
           const targetHn = recParsed.hn.trim().toLowerCase();
           const recIdParam = urlParams.get('rec_id') || urlParams.get('record_id') || '';
+          const isConsent = urlParams.get('consent') === '1' || Boolean(recParsed.isConsent);
+          const isCert = urlParams.get('cert') === '1' || Boolean(recParsed.isCert) || recParsed.visitCode === '99';
 
           let patient = (Array.isArray(patientsData) ? patientsData : []).find(p => 
             String(p.hn || p.id || '').trim().toLowerCase() === targetHn
           );
           let safeBranches = Array.isArray(branchesData) && branchesData.length > 0 ? branchesData : [];
+          let safeStaff = Array.isArray(staffData) && staffData.length > 0 ? staffData : [];
 
           // 0. ตรวจสอบ Print Cache ใน LocalStorage ก่อนเสมอ เพื่อลด Egress เหลือ 0 KB
           const cachedRec = getCachedPrintPayload('record', targetHn);
           if (cachedRec?.patient) {
             patient = cachedRec.patient;
             if (cachedRec.branches && cachedRec.branches.length > 0) safeBranches = cachedRec.branches;
+            if (Array.isArray(cachedRec.staff) && cachedRec.staff.length > 0) safeStaff = cachedRec.staff;
+          }
+
+          // 0.5 สำหรับใบรับรองแพทย์ ถ้ายังไม่มีรายชื่อพนักงานใน cache ให้ดึงจาก IndexedDB ท้องถิ่นก่อน (0 KB Egress)
+          if (isCert && safeStaff.length === 0) {
+            try {
+              const localStaff = await getLocalStore('staff');
+              if (Array.isArray(localStaff) && localStaff.length > 0) {
+                safeStaff = localStaff.map(rowToJS);
+              }
+            } catch (_) {}
           }
 
           // 1. ถ้ายังไม่มีใน memory ให้ลองดึงผ่าน /api/db (Admin Service Role ทะลุ RLS)
-          if (!patient || !Array.isArray(patient.opdRecords) || patient.opdRecords.length === 0) {
+          const needsPatientFetch = !patient || !Array.isArray(patient.opdRecords) || patient.opdRecords.length === 0;
+          if (needsPatientFetch || (isCert && safeStaff.length === 0)) {
             try {
               const apiRes = await fetch('/api/db', {
                 method: 'POST',
@@ -1824,15 +1839,22 @@ export default function App() {
 
               if (apiRes.ok) {
                 const apiJson = await apiRes.json();
-                if (apiJson && apiJson.status === 'success' && apiJson.patient) {
-                  const rawTrts = Array.isArray(apiJson.treatments) && apiJson.treatments.length > 0
-                    ? apiJson.treatments 
-                    : (Array.isArray(apiJson.patient.opdRecords) ? apiJson.patient.opdRecords : []);
-                  patient = {
-                    ...apiJson.patient,
-                    opdRecords: rawTrts.map(formatTreatmentRecord).filter(Boolean)
-                  };
-                  if (apiJson.branches && apiJson.branches.length > 0) safeBranches = apiJson.branches;
+                if (apiJson && apiJson.status === 'success') {
+                  if (needsPatientFetch && apiJson.patient) {
+                    const rawTrts = Array.isArray(apiJson.treatments) && apiJson.treatments.length > 0
+                      ? apiJson.treatments 
+                      : (Array.isArray(apiJson.patient.opdRecords) ? apiJson.patient.opdRecords : []);
+                    patient = {
+                      ...apiJson.patient,
+                      opdRecords: rawTrts.map(formatTreatmentRecord).filter(Boolean)
+                    };
+                  }
+                  if (safeBranches.length === 0 && apiJson.branches && apiJson.branches.length > 0) {
+                    safeBranches = apiJson.branches;
+                  }
+                  if (Array.isArray(apiJson.staff) && apiJson.staff.length > 0) {
+                    safeStaff = apiJson.staff;
+                  }
                 }
               }
             } catch (e) {
@@ -1895,9 +1917,25 @@ export default function App() {
                 if (bData && bData.length > 0) safeBranches = bData;
               } catch (_) {}
             }
+            if (isCert && safeStaff.length === 0 && supabase) {
+              try {
+                const { data: sData } = await supabase
+                  .from('staff')
+                  .select('id, emp_code, prefix, first_name, last_name, name, role, category, position, license_number');
+                if (Array.isArray(sData) && sData.length > 0) {
+                  safeStaff = sData.map(rowToJS);
+                }
+              } catch (_) {}
+            }
+            if (isCert && safeStaff.length === 0 && callAppScript) {
+              try {
+                const resStaff = await callAppScript('GET_DATA', 'Staff');
+                if (resStaff?.status === 'success' && Array.isArray(resStaff.data) && resStaff.data.length > 0) {
+                  safeStaff = resStaff.data;
+                }
+              } catch (_) {}
+            }
 
-            const isConsent = urlParams.get('consent') === '1' || Boolean(recParsed.isConsent);
-            const isCert = urlParams.get('cert') === '1' || Boolean(recParsed.isCert) || recParsed.visitCode === '99';
             let html = '';
             let docTitle = '';
 
@@ -1948,7 +1986,7 @@ export default function App() {
 
               if (isCert) {
                 docTitle = `ใบรับรองแพทย์ - ${patient.hn || patient.id}`;
-                html = globalGenerateMedicalCertificateHtml(patient, targetRec, safeBranches, currentBranch, staffData);
+                html = globalGenerateMedicalCertificateHtml(patient, targetRec, safeBranches, currentBranch, safeStaff);
               } else {
                 docTitle = `ใบประวัติการรักษา OPD (ครั้งที่ ${visitNum}) - ${patient.hn || patient.id}`;
                 html = globalGenerateOpdHtml(patient, targetRec, visitNum, safeBranches, currentBranch);

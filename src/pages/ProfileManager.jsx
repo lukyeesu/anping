@@ -184,6 +184,8 @@ const ProfileManager = ({ currentUser, setCurrentUser, staffData = [], setStaffD
     const updatedUser = {
       ...formData,
       name: fullName || formData.name,
+      licenseNumber: String(formData.licenseNumber || '').trim(),
+      license_number: String(formData.licenseNumber || '').trim(),
       baseSalary: Number(formData.baseSalary),
       commissionRate: Number(formData.commissionRate),
       otRate: Number(formData.otRate)

@@ -1157,6 +1157,122 @@ export const globalGenerateOpdHtml = (patient, record, visitNumber, branchesData
     `;
 };
 
+export const sanitizeStaffForPrint = (staffList = []) => {
+    if (!Array.isArray(staffList)) return [];
+    return staffList.map(s => ({
+        id: s?.id || '',
+        empCode: s?.empCode || s?.emp_code || '',
+        prefix: s?.prefix || '',
+        firstName: s?.firstName || s?.first_name || '',
+        lastName: s?.lastName || s?.last_name || '',
+        name: s?.name || '',
+        role: s?.role || '',
+        category: s?.category || '',
+        position: s?.position || '',
+        licenseNumber: s?.licenseNumber || s?.license_number || ''
+    }));
+};
+
+export const findDoctorStaff = (staffData = [], doctorName = '', record = null) => {
+    const safeStaffData = Array.isArray(staffData) ? staffData : [];
+    if (safeStaffData.length === 0) return {};
+
+    const normalizeSpaces = (str) => String(str || '').replace(/\s+/g, ' ').trim();
+    const stripDoctorPrefix = (str) => {
+        let s = normalizeSpaces(str);
+        const prefixRegex = /^(?:นพ\.|พญ\.|ทพ\.|ทพญ\.|พท\.ป\.|พท\.บ\.|พท\.|พจ\.|ดร\.|ผศ\.|รศ\.|ศ\.|นางสาว|นาง|นาย|น\.ส\.|คุณ)\s*/i;
+        let prev = '';
+        while (s && s !== prev) {
+            prev = s;
+            s = s.replace(prefixRegex, '').trim();
+        }
+        return s;
+    };
+    const compact = (str) => normalizeSpaces(str).replace(/\s+/g, '').toLowerCase();
+
+    const targetId = String(record?.doctorId || record?.doctor_id || '').trim().toLowerCase();
+    const rawTarget = normalizeSpaces(doctorName);
+    const targetNorm = rawTarget === '-' ? '' : rawTarget;
+    const targetNormLower = targetNorm.toLowerCase();
+    const targetCompact = compact(targetNorm);
+    const targetStripped = stripDoctorPrefix(targetNorm);
+    const targetStrippedCompact = compact(targetStripped);
+
+    const prepared = safeStaffData
+        .filter(Boolean)
+        .map(staff => {
+            const id = String(staff.id || '').trim().toLowerCase();
+            const prefix = normalizeSpaces(staff.prefix || '');
+            const firstName = normalizeSpaces(staff.firstName || staff.first_name || '');
+            const lastName = normalizeSpaces(staff.lastName || staff.last_name || '');
+            const fullFromParts = normalizeSpaces(`${prefix}${firstName} ${lastName}`);
+            const noPrefixFromParts = normalizeSpaces(`${firstName} ${lastName}`);
+            const rawName = normalizeSpaces(staff.name || '');
+            const rawNoPrefix = stripDoctorPrefix(rawName);
+            return {
+                staff,
+                id,
+                firstName,
+                lastName,
+                fullFromPartsCompact: compact(fullFromParts),
+                noPrefixFromPartsCompact: compact(noPrefixFromParts),
+                rawNameCompact: compact(rawName),
+                rawNoPrefixCompact: compact(rawNoPrefix)
+            };
+        });
+
+    // 1. ID match
+    if (targetId) {
+        const byId = prepared.find(item => item.id && item.id === targetId);
+        if (byId) return byId.staff;
+    }
+
+    if (!targetNorm) return {};
+
+    // 2. Exact compact full name match
+    if (targetCompact) {
+        const exactFull = prepared.find(item =>
+            (item.rawNameCompact && item.rawNameCompact === targetCompact) ||
+            (item.fullFromPartsCompact && item.fullFromPartsCompact === targetCompact)
+        );
+        if (exactFull) return exactFull.staff;
+    }
+
+    // 3. Exact prefix-stripped compact name match
+    if (targetStrippedCompact) {
+        const exactStripped = prepared.find(item =>
+            (item.noPrefixFromPartsCompact && item.noPrefixFromPartsCompact === targetStrippedCompact) ||
+            (item.rawNoPrefixCompact && item.rawNoPrefixCompact === targetStrippedCompact)
+        );
+        if (exactStripped) return exactStripped.staff;
+    }
+
+    // 4. First + Last name containment
+    const firstAndLast = prepared.find(item =>
+        item.firstName &&
+        item.lastName &&
+        targetNormLower.includes(item.firstName.toLowerCase()) &&
+        targetNormLower.includes(item.lastName.toLowerCase())
+    );
+    if (firstAndLast) return firstAndLast.staff;
+
+    // 5. Safe substring fallback (min length >= 2, never matching empty strings)
+    if (targetStrippedCompact.length >= 2) {
+        const partialStripped = prepared.find(item =>
+            (item.noPrefixFromPartsCompact.length >= 2 && (item.noPrefixFromPartsCompact.includes(targetStrippedCompact) || targetStrippedCompact.includes(item.noPrefixFromPartsCompact))) ||
+            (item.rawNoPrefixCompact.length >= 2 && (item.rawNoPrefixCompact.includes(targetStrippedCompact) || targetStrippedCompact.includes(item.rawNoPrefixCompact)))
+        );
+        if (partialStripped) return partialStripped.staff;
+    }
+
+    const byFirstName = prepared.find(item =>
+        item.firstName.length >= 2 && targetNormLower.includes(item.firstName.toLowerCase())
+    );
+    if (byFirstName) return byFirstName.staff;
+
+    return {};
+};
+
 export const globalGenerateMedicalCertificateHtml = (patient, record, branchesData = [], currentBranch = '', staffData = []) => {
     const bInfo = resolveBranchInfo(branchesData, record?.branchId || record?.branch_id || patient?.branchId || patient?.branch_id, currentBranch);
     const pInfo = resolvePatientInfo(patient);
@@ -1171,13 +1287,15 @@ export const globalGenerateMedicalCertificateHtml = (patient, record, branchesDa
       patient?.doctorName || 
       '-'
     );
-    const safeStaffData = Array.isArray(staffData) ? staffData : [];
-    const doctorStaff = safeStaffData.find(staff => {
-      const sName = `${staff.prefix || ''}${staff.firstName || ''} ${staff.lastName || ''}`.trim();
-      return sName.includes(doctorName.replace(/^(นพ\.|พญ\.|พท\.|พจ\.)\s*/, '')) || doctorName.includes(staff.firstName || '');
-    }) || {};
-    const licenseNumber = doctorStaff.licenseNumber || doctorStaff.license_number || '-';
-    const doctorPosition = doctorStaff.position || 'แพทย์';
+    const doctorStaff = findDoctorStaff(staffData, doctorName, record);
+    const licenseNumber = String(
+      doctorStaff.licenseNumber ||
+      doctorStaff.license_number ||
+      doctorStaff.licenseNo ||
+      doctorStaff.license_no ||
+      ''
+    ).trim() || '-';
+    const doctorPosition = String(doctorStaff.position || '').trim() || 'แพทย์';
 
     const recordDate = record.datetime ? record.datetime.split(' ')[0] : '';
     let displayDate = '-';

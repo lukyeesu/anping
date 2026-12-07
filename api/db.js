@@ -328,12 +328,19 @@ export default async function handler(req, res) {
           });
         } else if (printType === 'opd') {
           const cleanId = String(id || '').trim();
-          // ค้นหาคนไข้แบบ Case-insensitive ทั้ง id (HN) และ name
-          const { data: pRow } = await supabaseAdmin
-            .from('patients')
-            .select('*')
-            .or(`id.ilike.%${cleanId}%,name.ilike.%${cleanId}%`)
-            .maybeSingle();
+          // ค้นหาคนไข้แบบ Case-insensitive ทั้ง id (HN) และ name พร้อมดึงรายชื่อพนักงาน (เฉพาะคอลัมน์ที่จำเป็นสำหรับใบรับรองแพทย์)
+          const [pRes, sRes] = await Promise.all([
+            supabaseAdmin
+              .from('patients')
+              .select('*')
+              .or(`id.ilike.%${cleanId}%,name.ilike.%${cleanId}%`)
+              .maybeSingle(),
+            supabaseAdmin
+              .from('staff')
+              .select('id, emp_code, prefix, first_name, last_name, name, role, category, position, license_number')
+          ]);
+          const pRow = pRes.data;
+          const staff = (sRes.data || []).map(rowToJS);
 
           let treatments = [];
           let branches = [];
@@ -382,7 +389,8 @@ export default async function handler(req, res) {
             status: 'success',
             patient: pRow ? rowToJS(pRow) : null,
             treatments: (treatments || []).map(rowToJS),
-            branches
+            branches,
+            staff
           });
         }
 

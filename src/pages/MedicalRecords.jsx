@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import CustomSelect from './CustomSelect';
 import CalendarDay from './CalendarDay';
-import { unlockAudio, playCardBeep, rAFThrottle, formatDate, formatDateTime, formatStatNumber, getDynamicTextSize, parsePatientName, getPatientFullName, generateNextHN, getAgeString, getPatientId, useModal, useSwipeDown, getPatientLastVisitStr, formatCurPrint, bahtTextPrint, globalGenerateInformedConsentHtml, globalGenerateRecordHtml, globalGenerateOpdHtml, globalGenerateMedicalCertificateHtml, globalGenerateReceiptHtml, getEffectiveApptStatus, getEffectiveApptDatetimeStr, getEffectiveApptIsoDate, parseThaiDateToISO, parseAnyDate, isSameDay, formatFinTime, formatFinCurrency, getFinDynamicTextClass, buildRecordPrintUrl, openExternalPrint, cachePrintPayload } from '../global/helpers';
+import { unlockAudio, playCardBeep, rAFThrottle, formatDate, formatDateTime, formatStatNumber, getDynamicTextSize, parsePatientName, getPatientFullName, generateNextHN, getAgeString, getPatientId, useModal, useSwipeDown, getPatientLastVisitStr, formatCurPrint, bahtTextPrint, globalGenerateInformedConsentHtml, globalGenerateRecordHtml, globalGenerateOpdHtml, globalGenerateMedicalCertificateHtml, globalGenerateReceiptHtml, getEffectiveApptStatus, getEffectiveApptDatetimeStr, getEffectiveApptIsoDate, parseThaiDateToISO, parseAnyDate, isSameDay, formatFinTime, formatFinCurrency, getFinDynamicTextClass, buildRecordPrintUrl, openExternalPrint, cachePrintPayload, sanitizeStaffForPrint } from '../global/helpers';
 import { 
   LayoutDashboard, Users, CalendarRange, Calculator, 
   Package, BarChart3, Settings, Building2, Search, 
@@ -1389,7 +1389,7 @@ const MedicalRecords = ({ patientsData, setPatientsData, patientCoursesData = []
 
   // เพิ่มฟังก์ชันพิมพ์เวชระเบียนเพื่อให้สามารถเรียกใช้งานได้ทั้งบน Desktop และ Mobile (รองรับ External Browser บน APK)
   const handlePrintRecord = (patient) => {
-    cachePrintPayload('record', patient?.hn || patient?.id, { patient, branches: branchesData });
+    cachePrintPayload('record', patient?.hn || patient?.id, { patient, branches: branchesData, staff: sanitizeStaffForPrint(staffData) });
     const url = buildRecordPrintUrl(patient, 0);
     openExternalPrint(url, () => {
         const printWindow = window.open('', '_blank');
@@ -1414,7 +1414,7 @@ const MedicalRecords = ({ patientsData, setPatientsData, patientCoursesData = []
   };
 
   const handlePrintInformedConsent = (patient) => {
-    cachePrintPayload('record', patient?.hn || patient?.id, { patient, branches: branchesData });
+    cachePrintPayload('record', patient?.hn || patient?.id, { patient, branches: branchesData, staff: sanitizeStaffForPrint(staffData) });
     const url = buildRecordPrintUrl(patient, 0, null, false, true);
     openExternalPrint(url, () => {
         const printWindow = window.open('', '_blank');
@@ -1794,7 +1794,7 @@ const MedicalRecords = ({ patientsData, setPatientsData, patientCoursesData = []
 
   // --- เพิ่มฟังก์ชันสำหรับพิมพ์ใบประวัติการรักษา (OPD) (รองรับ External Browser บน APK) ---
   const handlePrintOpdRecord = (record, index) => {
-    cachePrintPayload('record', formData?.hn || formData?.id, { patient: formData, branches: branchesData });
+    cachePrintPayload('record', formData?.hn || formData?.id, { patient: formData, branches: branchesData, staff: sanitizeStaffForPrint(staffData) });
     const visitNumber = (formData.opdRecords ? formData.opdRecords.length : 1) - index;
     const url = buildRecordPrintUrl(formData, visitNumber, record.datetime, false, false, record?.id);
 
@@ -1828,7 +1828,7 @@ const MedicalRecords = ({ patientsData, setPatientsData, patientCoursesData = []
     
     // ฟังก์ชันจัดการเปิดหน้าต่างพิมพ์ (เรียกใช้ซ้ำได้)
     const executePrint = (printData, rec) => {
-        cachePrintPayload('record', printData?.hn || printData?.id, { patient: printData, branches: branchesData });
+        cachePrintPayload('record', printData?.hn || printData?.id, { patient: printData, branches: branchesData, staff: sanitizeStaffForPrint(staffData) });
         const visitNumber = (formData.opdRecords ? formData.opdRecords.length : 1) - index;
         const url = buildRecordPrintUrl(printData, visitNumber, rec.datetime, true, false, rec?.id);
 
